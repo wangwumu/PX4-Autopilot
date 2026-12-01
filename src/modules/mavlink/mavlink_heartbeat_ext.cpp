@@ -59,6 +59,7 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vtol_vehicle_status.h>
 
 // sensors_health 与 SYS_STATUS 报文共用同一份 base 掩码构建（header-only，无 CMake 改动）。
@@ -205,6 +206,7 @@ bool fill(uint8_t *out, uint32_t out_len)
 	static uORB::Subscription cpuload_sub{ORB_ID(cpuload)};
 	static uORB::Subscription health_sub{ORB_ID(health_report)};
 	static uORB::Subscription sensor_sel_sub{ORB_ID(sensor_selection)};
+	static uORB::Subscription thrust_sp_sub{ORB_ID(vehicle_thrust_setpoint)};
 	static uORB::SubscriptionMultiArray<vehicle_imu_status_s, 3> imu_status_subs{ORB_ID::vehicle_imu_status};
 
 	vehicle_global_position_s vgp{};
@@ -221,6 +223,7 @@ bool fill(uint8_t *out, uint32_t out_len)
 	cpuload_s cpuload{};
 	health_report_s health_report{};
 	sensor_selection_s sensor_sel{};
+	vehicle_thrust_setpoint_s thrust_sp{};
 
 	// 捕获 copy 返回值：lat/lon/alt/vx/vy/vz 依赖 vgp/vlp 已发布——topic 未发布时零初始化的
 	// 0.0f 会被 PX4_ISFINITE 放行成假 0，启动窗口会发 (0°N,0°E,0m) 假位置（协议 §4 要求
@@ -243,6 +246,8 @@ bool fill(uint8_t *out, uint32_t out_len)
 	const bool cpuload_pub = cpuload_sub.copy(&cpuload);
 	const bool health_pub = health_sub.copy(&health_report);
 	const bool sensor_sel_pub = sensor_sel_sub.copy(&sensor_sel);
+	// 保留区 v1：推力指令。未发布同样要写哨兵（255），不能退化成「推力 0」。
+	const bool thrust_sp_pub = thrust_sp_sub.copy(&thrust_sp);
 
 	uint8_t *p = out;
 
@@ -472,9 +477,26 @@ bool fill(uint8_t *out, uint32_t out_len)
 	put_u8(p + 71, (uint8_t)(vib_z | ((vib_clip & 0x04u) ? 0x08u : 0u)
 				 | (vib_valid ? 0x10u : 0u)));
 
-	// 保留区 12B：未启用时全 0（不得留栈上垃圾）。长度与 kExtLen 的一致性由文件头
+	// 保留区 12B（offset 72–83）。v1 起启用前 2 字节：
+	//   reserved[0] = 保留区版本号（1 = 本版布局）
+	//   reserved[1] = 推力指令百分比（`vehicle_thrust_setpoint` 模值 × 100，0–100；
+	//                 255 = 未知/未发布，不得折成 0）
+	// 其余 10B 保持 0（未启用，且不得留栈上垃圾）。长度与 kExtLen 的一致性由文件头
 	// static_assert 保证，这里写字面量避免 `kExtLen - 72` 的无符号下溢。
+	uint8_t thrust_pct = UINT8_MAX;
+
+	if (thrust_sp_pub) {
+		const float thrust_mag = matrix::Vector3f(thrust_sp.xyz).norm();
+
+		if (PX4_ISFINITE(thrust_mag)) {
+			const float pct = thrust_mag * 100.f;
+			thrust_pct = (uint8_t)(pct <= 0.f ? 0.f : (pct >= 100.f ? 100.f : pct + 0.5f));
+		}
+	}
+
 	memset(p + 72, 0, 12);
+	put_u8(p + 72, 1);
+	put_u8(p + 73, thrust_pct);
 
 	pthread_mutex_unlock(&s_fill_lock);
 	return true;
@@ -566,8 +588,15 @@ void parse(const uint8_t *ext, uint32_t len, char *out, size_t out_len)
 	}
 
 	if (len >= 84) {
-		// 保留区只显示版本号字节（reserved[0]）
-		snprintf(out + n, out_len - n, " resv0=%u", ext[72]);
+		// 保留区：reserved[0] = 版本号；v1 起 reserved[1] = 推力指令（%，255 = 未知）
+		const uint8_t resv_ver = ext[72];
+
+		if (resv_ver == 1) {
+			snprintf(out + n, out_len - n, " resv=%u thr=%u", (unsigned)resv_ver, (unsigned)ext[73]);
+
+		} else {
+			snprintf(out + n, out_len - n, " resv0=%u", (unsigned)resv_ver);
+		}
 	}
 }
 
