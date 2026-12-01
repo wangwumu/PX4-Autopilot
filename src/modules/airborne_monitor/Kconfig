@@ -1,0 +1,5 @@
+menuconfig MODULES_AIRBORNE_MONITOR
+	bool "airborne_monitor"
+	default n
+	---help---
+		Enable the takeoff-evidence probe (measurement only, no command gating)

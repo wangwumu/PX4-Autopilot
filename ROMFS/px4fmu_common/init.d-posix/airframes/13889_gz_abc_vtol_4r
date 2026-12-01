@@ -253,3 +253,7 @@ param set-default VT_TRANS_TIMEOUT 30.0
 # 若无此行，PX4 侧 device_credential 模块不启动，abc_vtol 握手永不完成、解密流为空
 # （见 docs/docs/60824.0/10_deviceID与payload加密公共规范.md §2.8）。
 device_credential start
+
+# 起飞证据探针：只测量、不拦截（src/modules/airborne_monitor）。
+# 仅 SITL 机型脚本，不进固件。标定完成后删掉下面这一行即可。
+airborne_monitor start
