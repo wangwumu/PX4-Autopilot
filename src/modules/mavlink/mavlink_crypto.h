@@ -36,7 +36,7 @@
  *
  * MAVLink deviceID (32-bit) + payload AES-256-GCM encryption layer.
  *
- * Implements the PX4 side of docs/docs/61013.0/10_deviceID与payload加密公共规范.md:
+ * Implements the PX4 side of docs/docs/61129.0/10_deviceID与payload加密公共规范.md:
  *  - 32-bit deviceID recombined from the frame header bytes (inc/com/sys/comp)
  *  - payload block = counter(8B) || ciphertext || tag(16B), nonce = counter||deviceID
  *  - current sender convention: downlink (PX4 + companion) even, uplink (QGC) odd;
@@ -73,7 +73,7 @@ public:
 	bool enabled() const { return _device_id != 0; }
 
 	/**
-	 * Read-only access for the companion credential handshake server (docs/docs/61013.0/10_deviceID与payload加密公共规范.md §2.8.7),
+	 * Read-only access for the companion credential handshake server (docs/docs/61129.0/10_deviceID与payload加密公共规范.md §2.8.7),
 	 * so it serves the exact same device ID / key the MAVLink crypto layer uses.
 	 * `key()` copies the 32-byte key into the caller buffer under the lock, so a
 	 * concurrent configure() cannot race with the reader.
@@ -82,7 +82,7 @@ public:
 	void key(uint8_t out[32]) const;
 
 	/**
-	 * 缓存加密心跳的基础状态扩展（EXT，61013.0）。由 mavlink 发送路径在发 HEARTBEAT
+	 * 缓存加密心跳的基础状态扩展（EXT，61129.0）。由 mavlink 发送路径在发 HEARTBEAT
 	 * 前调用（实时聚合 uORB）；encrypt_frame 加密心跳时拼接到明文后。线程安全。
 	 */
 	void set_heartbeat_extension(const uint8_t *ext, uint32_t len);
@@ -167,6 +167,7 @@ private:
 	bool _warned_encrypt_failed{false};
 	bool _warned_tx_counter_exhausted{false};
 	bool _warned_nonce_sync_budget{false};
+	bool _warned_r2_budget{false};
 	bool _warned_unconfigured{false};
 	bool _warned_malformed{false};
 	bool _warned_wrong_device{false};

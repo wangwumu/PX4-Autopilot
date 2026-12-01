@@ -140,7 +140,7 @@ void MavlinkCrypto::set_heartbeat_extension(const uint8_t *ext, uint32_t len)
 	pthread_mutex_lock(&g_mavlink_crypto_lock);
 	_heartbeat_ext_len = 0;
 
-	// EXT 固定 84B（协议 61013.0 §4）：只接受精确长度，防止短/超长 EXT 上线
+	// EXT 固定 84B（协议 61129.0 §4）：只接受精确长度，防止短/超长 EXT 上线
 	if (ext && len == MavlinkHeartbeatExt::kExtLen) {
 		memcpy(_heartbeat_ext, ext, len);
 		_heartbeat_ext_len = len;
@@ -209,7 +209,16 @@ bool MavlinkCrypto::on_nonce_sync(uint64_t counter)
 	// at/above the 2^62 nonce budget — accepting one would permanently stall the
 	// downlink (§2.5), since no later counter would pass next_tx_counter().
 	if (_tx_last_nonce_set && (counter > _tx_last_nonce)) {
-		if (counter >= COUNTER_MAX) {
+		// Normalize into the current downlink lane (even) BEFORE the budget check.
+		// An odd sync value at 2^62 - 1 normalizes to 2^62; checking the raw value
+		// first would accept it, push the base to 2^62 and stall the downlink
+		// permanently (no later counter passes next_tx_counter()).
+		// This is sender-side lane discipline, not a direction judgment.
+		const uint64_t base = (counter & 1ULL) ? counter + 1 : counter;
+
+		// next_tx_counter() needs base + 2 < COUNTER_MAX to emit a frame, so a base
+		// of COUNTER_MAX - 2 would pass this check and then stall the downlink.
+		if (base >= COUNTER_MAX - 2) {
 			if (!_warned_nonce_sync_budget) {
 				_warned_nonce_sync_budget = true;
 				PX4_ERR("mavlink_crypto: rejecting NONCE_SYNC counter >= 2^62 (nonce budget)");
@@ -219,13 +228,7 @@ bool MavlinkCrypto::on_nonce_sync(uint64_t counter)
 			return false;
 		}
 
-		_tx_last_nonce = counter;
-
-		// Normalize into the current downlink lane (even) without rejecting the
-		// sync value. This is sender-side lane discipline, not a direction judgment.
-		if (_tx_last_nonce & 1ULL) {
-			_tx_last_nonce++;
-		}
+		_tx_last_nonce = base;
 	}
 
 	pthread_mutex_unlock(&g_mavlink_crypto_lock);
@@ -358,7 +361,7 @@ bool MavlinkCrypto::encrypt_frame(uint8_t *frame, uint16_t *total_len)
 		memcpy(plaintext + 4, payload, orig_len);
 		pt_len = 4 + orig_len;
 
-		// 加密心跳（已建链）：明文追加基础状态 EXT（协议 61013.0）。
+		// 加密心跳（已建链）：明文追加基础状态 EXT（协议 61129.0）。
 		// 明文待命心跳（standby）走 emit_plaintext_heartbeat，不进本分支。
 		if (msgid == MSGID_HEARTBEAT) {
 			pthread_mutex_lock(&g_mavlink_crypto_lock);
@@ -552,6 +555,27 @@ bool MavlinkCrypto::decrypt_message(mavlink_message_t *msg, bool *consumed)
 
 			_tx_last_nonce = base;
 			_tx_last_nonce_set = true;
+
+		} else if (counter > _tx_last_nonce) {
+			// R2 (§2.5.1): a higher uplink watermark must raise the downlink base.
+			// Otherwise the base stays behind the peer forever and a later hand-over
+			// or QGC restart (R7, Y+1) can fall back onto an already used uplink
+			// counter -> AES-GCM keystream reuse, which no gateway check can undo.
+			// Base = smallest even value strictly greater than max(base, counter).
+			// base = counter + 1 or + 2, and next_tx_counter() needs base + 2 <
+			// COUNTER_MAX. Reject here instead of stalling the downlink silently.
+			if (counter >= COUNTER_MAX - 4) {
+				// Never push the base into the budget: every later counter would fail
+				// next_tx_counter() and the downlink would stall. Keep the old base and
+				// let the normal budget guard end the epoch (re-key required).
+				if (!_warned_r2_budget) {
+					_warned_r2_budget = true;
+					PX4_ERR("mavlink_crypto: uplink counter at nonce budget, downlink base not raised; link must be re-keyed");
+				}
+
+			} else {
+				_tx_last_nonce = (counter & 1ULL) ? counter + 1 : counter + 2;
+			}
 		}
 	}
 
