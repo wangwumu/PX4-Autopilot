@@ -137,6 +137,13 @@
 #include "streams/CURRENT_MODE.hpp"
 #endif
 
+#if defined(MAVLINK_MSG_ID_DEVICE_NOTIFY) // vtol_safety.xml (development dialect)
+#include "streams/DEVICE_NOTIFY.hpp"
+#endif
+#if defined(MAVLINK_MSG_ID_DEVICE_QUERY_RESP)
+#include "streams/DEVICE_QUERY_RESP.hpp"
+#endif
+
 #if !defined(CONSTRAINED_FLASH)
 # include "streams/ADSB_VEHICLE.hpp"
 # include "streams/AUTOPILOT_STATE_FOR_GIMBAL_DEVICE.hpp"
@@ -522,6 +529,12 @@ static const StreamListItem streams_list[] = {
 #if defined(GLOBAL_POSITION_HPP)
 	create_stream_list_item<MavlinkStreamGLobalPosition>(),
 #endif // GLOBAL_POSITION_HPP
+#if defined(DEVICE_NOTIFY_HPP)
+	create_stream_list_item<MavlinkStreamDeviceNotify>(),
+#endif // DEVICE_NOTIFY_HPP
+#if defined(DEVICE_QUERY_RESP_HPP)
+	create_stream_list_item<MavlinkStreamDeviceQueryResp>(),
+#endif // DEVICE_QUERY_RESP_HPP
 };
 
 const char *get_stream_name(const uint16_t msg_id)

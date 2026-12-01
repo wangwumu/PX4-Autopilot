@@ -1568,6 +1568,14 @@ Mavlink::configure_streams_to_default(const char *configure_single_stream)
 		configure_stream_local("VIBRATION", 0.1f);
 		configure_stream_local("WIND_COV", 0.5f);
 
+#if defined(MAVLINK_MSG_ID_DEVICE_NOTIFY)
+		// mavlink_devices v1 (GCS instance only). Both streams are event-driven:
+		// the device_status module paces SUMMARY (1 Hz heartbeat + change events)
+		// and publishes one response message per query page.
+		configure_stream_local("DEVICE_NOTIFY", unlimited_rate);
+		configure_stream_local("DEVICE_QUERY_RESP", unlimited_rate);
+#endif // MAVLINK_MSG_ID_DEVICE_NOTIFY
+
 #if !defined(CONSTRAINED_FLASH)
 		configure_stream_local("DEBUG", 1.0f);
 		configure_stream_local("DEBUG_FLOAT_ARRAY", 1.0f);

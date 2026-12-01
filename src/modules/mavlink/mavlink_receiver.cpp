@@ -222,6 +222,13 @@ MavlinkReceiver::handle_message(mavlink_message_t *msg)
 		handle_message_cellular_status(msg);
 		break;
 
+#if defined(MAVLINK_MSG_ID_DEVICE_QUERY_REQ)
+
+	case MAVLINK_MSG_ID_DEVICE_QUERY_REQ:
+		handle_message_device_query_req(msg);
+		break;
+#endif // MAVLINK_MSG_ID_DEVICE_QUERY_REQ
+
 	case MAVLINK_MSG_ID_ADSB_VEHICLE:
 		handle_message_adsb_vehicle(msg);
 		break;
@@ -2560,6 +2567,39 @@ MavlinkReceiver::handle_message_cellular_status(mavlink_message_t *msg)
 	cellular_status.lac = status.lac;
 
 	_cellular_status_pub.publish(cellular_status);
+}
+
+void
+MavlinkReceiver::handle_message_device_query_req(mavlink_message_t *msg)
+{
+	// DEVICE_QUERY_REQ (80011) is a GCS-only query (03 §4). Onboard/Gimbal
+	// instances are local plaintext links; a companion computer must not drive
+	// device queries, so ignore the message there.
+	if (_mavlink.get_mode() != Mavlink::MAVLINK_MODE_NORMAL) {
+		return;
+	}
+
+	// A zero-length application payload is a degraded frame from the crypto
+	// layer. Drop it instead of interpreting it as device_code=0 (03 §2.6).
+	if (msg->len == 0) {
+		return;
+	}
+
+	// The payload is opaque and may be shorter than 8 bytes (MAVLink V2 trims
+	// trailing zeros): zero-fill, then copy only msg->len bytes (03 §2.2).
+	uint8_t payload[8] {};
+	const unsigned n = (msg->len < sizeof(payload)) ? msg->len : sizeof(payload);
+	memcpy(payload, _MAV_PAYLOAD(msg), n);
+
+	device_query_request_s req{};
+	req.timestamp = hrt_absolute_time();
+	// target_system/target_component (offsets 0/1) are not checked: the
+	// encrypted link is already addressed by deviceID (03 §4.1).
+	req.device_code = payload[2];
+	req.instance = payload[3];
+	req.query_id = static_cast<uint16_t>(payload[4]) | (static_cast<uint16_t>(payload[5]) << 8);
+	req.req_flags = payload[6];
+	_device_query_request_pub.publish(req);
 }
 
 void

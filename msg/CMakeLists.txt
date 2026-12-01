@@ -66,6 +66,9 @@ set(msg_files
 	DeviceCredential.msg
 	DeviceCredentialAck.msg
 	DeviceCredentialRequest.msg
+	DeviceQueryRequest.msg
+	DeviceQueryResponse.msg
+	DeviceStatus.msg
 	DifferentialPressure.msg
 	DistanceSensor.msg
 	DistanceSensorModeChangeRequest.msg

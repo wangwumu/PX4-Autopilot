@@ -189,6 +189,30 @@ PARAM_DEFINE_INT32(SYS_CAL_TMAX, 10);
 PARAM_DEFINE_INT32(SYS_HAS_GPS, 1);
 
 /**
+ * Device manifest version
+ *
+ * 0: device manifest is not configured; DEVICE_NOTIFY still reports manifest_version=0.
+ * >= 1: valid manifest version. Must increase monotonically when the manifest semantics change.
+ *
+ * @group System
+ * @reboot_required true
+ */
+PARAM_DEFINE_INT32(DEV_MANIFEST_VER, 0);
+
+/**
+ * Installed device bitmap
+ *
+ * Bit k = 1 means the device class with bit index k (mavlink_devices 01 §1.3) is installed.
+ * Bits 29-31 are reserved and must be 0. Written by device_configurator as a decimal value.
+ *
+ * @min 0
+ * @max 536870911
+ * @group System
+ * @reboot_required true
+ */
+PARAM_DEFINE_INT32(DEV_INST_MASK, 0);
+
+/**
  * Control if and how many magnetometers are expected
  *
  * 0: System has no magnetometer, preflight checks should pass without one.

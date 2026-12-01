@@ -1,0 +1,15 @@
+menuconfig MODULES_DEVICE_STATUS
+	bool "device_status"
+	default n
+	---help---
+		Device inventory and status reporter for the mavlink_devices v1 protocol.
+		Reads DEV_MANIFEST_VER / DEV_INST_MASK, publishes the 29-class
+		3-bit SUMMARY over uORB (MAVLink 80010) and answers device queries
+		(MAVLink 80011 -> 80012).
+
+menuconfig USER_DEVICE_STATUS
+	bool "device_status running as userspace module"
+	default y
+	depends on BOARD_PROTECTED && MODULES_DEVICE_STATUS
+	---help---
+		Put device_status in userspace memory
