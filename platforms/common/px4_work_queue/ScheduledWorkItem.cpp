@@ -47,6 +47,7 @@ ScheduledWorkItem::~ScheduledWorkItem()
 void ScheduledWorkItem::schedule_trampoline(void *arg)
 {
 	ScheduledWorkItem *dev = static_cast<ScheduledWorkItem *>(arg);
+	dev->_fire_count++;
 	dev->ScheduleNow();
 }
 
@@ -57,6 +58,11 @@ void ScheduledWorkItem::ScheduleDelayed(uint32_t delay_us)
 
 void ScheduledWorkItem::ScheduleOnInterval(uint32_t interval_us, uint32_t delay_us)
 {
+	// diagnostic: only log when the period actually changes (first arm, or re-arm after cancel)
+	if (_call.period != interval_us) {
+		PX4_INFO("wq: %s ScheduleOnInterval(%" PRIu32 " us)", _item_name, interval_us);
+	}
+
 	hrt_call_every(&_call, delay_us, interval_us, (hrt_callout)&ScheduledWorkItem::schedule_trampoline, this);
 }
 
@@ -67,6 +73,13 @@ void ScheduledWorkItem::ScheduleAt(hrt_abstime time_us)
 
 void ScheduledWorkItem::ScheduleClear()
 {
+	// diagnostic: a periodic entry being cleared is exactly what would make an item
+	// silently stop (period != 0 means this was a repeating timer, not a one-shot)
+	if (_call.period > 0) {
+		PX4_INFO("wq: %s ScheduleClear(period=%" PRIu64 " deadline=%" PRIu64 " fire=%" PRIu32 ")",
+			 _item_name, (uint64_t)_call.period, (uint64_t)_call.deadline, _fire_count);
+	}
+
 	// first clear any scheduled hrt call, then remove the item from the runnable queue
 	hrt_cancel(&_call);
 	WorkItem::ScheduleClear();
@@ -74,9 +87,20 @@ void ScheduledWorkItem::ScheduleClear()
 
 void ScheduledWorkItem::print_run_status()
 {
-	if (_call.period > 0) {
-		PX4_INFO_RAW("%-29s %8.1f Hz %12.0f us (%" PRId64 " us)\n", _item_name, (double)average_rate(),
-			     (double)average_interval(), _call.period);
+	// Also print for items whose period has been cleared: fire > 0 means the item was
+	// scheduled at least once, and call= tells whether its hrt entry is still linked.
+	if ((_call.period > 0) || (_fire_count > 0)) {
+		if (_call.deadline == 0) {
+			PX4_INFO_RAW("%-29s %8.1f Hz %12.0f us (%8" PRId64 " us) fire=%" PRIu32 " call=none\n",
+				     _item_name, (double)average_rate(), (double)average_interval(),
+				     _call.period, _fire_count);
+
+		} else {
+			PX4_INFO_RAW("%-29s %8.1f Hz %12.0f us (%8" PRId64 " us) fire=%" PRIu32 " call=%+" PRId64 "us\n",
+				     _item_name, (double)average_rate(), (double)average_interval(),
+				     _call.period, _fire_count,
+				     (int64_t)_call.deadline - (int64_t)hrt_absolute_time());
+		}
 
 	} else {
 		WorkItem::print_run_status();

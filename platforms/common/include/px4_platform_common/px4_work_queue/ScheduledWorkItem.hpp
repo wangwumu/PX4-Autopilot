@@ -87,6 +87,11 @@ private:
 	static void	schedule_trampoline(void *arg);
 
 	hrt_call	_call{};
+
+	// diagnostic: number of trampoline invocations since construction (cumulative).
+	// Printed by print_run_status() so a stopped item can be told apart from a
+	// timer that fires but no longer gets enqueued.
+	uint32_t	_fire_count{0};
 };
 
 } // namespace px4
