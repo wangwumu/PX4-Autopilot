@@ -357,11 +357,14 @@ void MavlinkTrace::parse_content(uint32_t msgid, const uint8_t *payload, uint32_
 		}
 
 	case MAVLINK_MSG_ID_COMMAND_LONG: {
-			APPEND("cmd=%u target=%u comp=%u p1=%.2f p2=%.2f p3=%.2f p4=%.2f",
+			// p1-p4 原有；另加 p6（2026-11-28 精简后的唯一增量）：停泊（246）靠 p1/p2 关自驾仪
+			// 与载计算机、p6=0 安全联锁 —— 只记 p1-p4 无法从飞控侧证明收到的是「整机断电」变体。
+			// ⚠️ p5/p7 是 11-27 测试停泊时临时加的全量记录，测试结束已收回；要查别的命令按需再加。
+			APPEND("cmd=%u target=%u comp=%u p1=%.2f p2=%.2f p3=%.2f p4=%.2f p6=%.2f",
 			       mavlink_msg_command_long_get_command(&msg), mavlink_msg_command_long_get_target_system(&msg),
 			       mavlink_msg_command_long_get_target_component(&msg), (double)mavlink_msg_command_long_get_param1(&msg),
 			       (double)mavlink_msg_command_long_get_param2(&msg), (double)mavlink_msg_command_long_get_param3(&msg),
-			       (double)mavlink_msg_command_long_get_param4(&msg));
+			       (double)mavlink_msg_command_long_get_param4(&msg), (double)mavlink_msg_command_long_get_param6(&msg));
 			break;
 		}
 

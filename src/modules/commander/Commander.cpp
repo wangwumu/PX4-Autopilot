@@ -1314,15 +1314,32 @@ Commander::handle_command(const vehicle_command_s &cmd)
 
 #endif // CONFIG_BOARDCTL_RESET
 
+			} else if (param1 == 2) {
+				// 2: Shutdown autopilot (parked)
+				// This branch must exist without BOARD_HAS_POWER_CONTROL: on boards without
+				// power control (e.g. fmu-v5) the companion computer cuts the whole-aircraft
+				// power 2 s after receiving the same command. Only the landed check gates the
+				// request - during a normal landing the mission is still in progress and the
+				// vehicle stays armed, so isArmed() must not be required here.
+				if (_vehicle_land_detected.landed) {
+					mavlink_log_info(&_mavlink_log_pub, "Park: landed confirmed");
+					answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED); // ACK first
+
 #if defined(BOARD_HAS_POWER_CONTROL)
 
-			} else if ((param1 == 2) && !isArmed() && (px4_shutdown_request(400_ms) == 0)) {
-				// 2: Shutdown autopilot
-				answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
-
-				while (1) { px4_usleep(1); }
+					// Give the ACK time to leave the vehicle before powering off; the delay is
+					// handled by the shutdown worker, so the main loop must not block here.
+					if (px4_shutdown_request(1_s) != 0) {
+						mavlink_log_critical(&_mavlink_log_pub, "Park: shutdown request failed");
+					}
 
 #endif // BOARD_HAS_POWER_CONTROL
+					// Without power control: do nothing. The companion cuts the power at t0+2 s.
+
+				} else {
+					mavlink_log_info(&_mavlink_log_pub, "Park denied: not landed");
+					answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED);
+				}
 
 #if defined(CONFIG_BOARDCTL_RESET)
 
