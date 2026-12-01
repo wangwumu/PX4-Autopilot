@@ -137,6 +137,8 @@ param set-default NAV_DLL_ACT 0
 # 注：悬停起飞段与盘旋段读的是 bit1（Hold），需设 3 才覆盖。
 param set-default COM_DLL_EXCEPT 1
 
+param set-default COM_DL_LOSS_T 300
+
 param set-default VT_FWD_THRUST_EN 4
 param set-default VT_F_TRANS_THR 1
 param set-default VT_F_TRANS_DUR 10
