@@ -209,16 +209,17 @@ bool MavlinkCrypto::on_nonce_sync(uint64_t counter)
 	// at/above the 2^62 nonce budget — accepting one would permanently stall the
 	// downlink (§2.5), since no later counter would pass next_tx_counter().
 	if (_tx_last_nonce_set && (counter > _tx_last_nonce)) {
-		// Normalize into the current downlink lane (even) BEFORE the budget check.
-		// An odd sync value at 2^62 - 1 normalizes to 2^62; checking the raw value
-		// first would accept it, push the base to 2^62 and stall the downlink
-		// permanently (no later counter passes next_tx_counter()).
-		// This is sender-side lane discipline, not a direction judgment.
+		// Normalize into the current downlink lane (even); sender-side lane
+		// discipline, not a direction judgment.
 		const uint64_t base = (counter & 1ULL) ? counter + 1 : counter;
 
-		// next_tx_counter() needs base + 2 < COUNTER_MAX to emit a frame, so a base
-		// of COUNTER_MAX - 2 would pass this check and then stall the downlink.
-		if (base >= COUNTER_MAX - 2) {
+		// Check the RAW value as well as the normalized one. `counter + 1` at
+		// UINT64_MAX wraps to 0, and a wrapped base would slip past a check made
+		// only on `base` — the downlink would then reuse low counters (AES-GCM
+		// nonce reuse). `base < counter` is that same wrap, made explicit.
+		// `counter >= COUNTER_MAX - 2` rejects every value whose base is at or
+		// above the budget: next_tx_counter() needs base + 2 < COUNTER_MAX.
+		if ((counter >= COUNTER_MAX - 2) || (base < counter)) {
 			if (!_warned_nonce_sync_budget) {
 				_warned_nonce_sync_budget = true;
 				PX4_ERR("mavlink_crypto: rejecting NONCE_SYNC counter >= 2^62 (nonce budget)");
