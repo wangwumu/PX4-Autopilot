@@ -31,6 +31,8 @@
 #
 ############################################################################
 px4_add_library(device_status_records
+	DeviceIntegrity.cpp
+	DeviceIntegrity.hpp
 	DeviceStatusRecords.cpp
 	DeviceStatusRecords.hpp
 )
@@ -45,3 +47,4 @@ px4_add_module(
 )
 
 px4_add_unit_gtest(SRC DeviceStatusRecordsTest.cpp LINKLIBS device_status_records)
+px4_add_unit_gtest(SRC DeviceIntegrityTest.cpp LINKLIBS device_status_records)

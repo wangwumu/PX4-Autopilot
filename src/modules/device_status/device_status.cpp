@@ -67,7 +67,16 @@
 #include <uORB/topics/distance_sensor.h>
 #include <uORB/topics/esc_status.h>
 #include <uORB/topics/telemetry_status.h>
+#include <uORB/topics/failsafe_flags.h>
+#include <uORB/topics/failure_detector_status.h>
+#include <uORB/topics/vehicle_local_position.h>
+#include <uORB/topics/vehicle_angular_velocity.h>
+#include <uORB/topics/vehicle_rates_setpoint.h>
+#include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_land_detected.h>
+#include <uORB/topics/vtol_vehicle_status.h>
 
+#include "DeviceIntegrity.hpp"
 #include "DeviceStatusRecords.hpp"
 
 #include <math.h>
@@ -96,7 +105,7 @@ constexpr uint64_t HC_OPEN_DRONE_ID        = 1ull << 30;
 
 struct DeviceClassInfo {
 	uint8_t  code;               // 001..202
-	uint8_t  bit;                // DEV_INST_MASK bit index, 0..28
+	uint8_t  bit;                // DEV_INST_MASK bit index, 0..29
 	bool     capacity;           // C class
 	uint64_t health_bit;         // health_report bit; 0 = presence_only
 	uint8_t  max_instances;      // query upper bound (PX4 capability)
@@ -136,6 +145,8 @@ constexpr DeviceClassInfo kClasses[] = {
 	{200, 26, false, 0,                         1, 1, 10 },
 	{201, 27, false, 0,                         1, 1, 17 },
 	{202, 28, false, 0,                         1, 1, 10 },
+	// Virtual class: no instances and no query records (01 §1.3, 02 §2).
+	{ 15, 29, false, 0,                         0, 0,  0 },
 };
 
 const DeviceClassInfo *find_class(uint8_t code)
@@ -202,6 +213,7 @@ private:
 			   uint8_t record_format_ver, uint8_t record_size, uint8_t count,
 			   const uint8_t *records);
 	uint8_t compute_class_code(const DeviceClassInfo &info, bool installed);
+	uint8_t compute_integrity_code();
 	uint8_t build_records(const DeviceClassInfo &info, uint8_t instance_filter,
 			      uint8_t *out, uint8_t &count);
 
@@ -225,7 +237,17 @@ private:
 	uORB::Subscription _esc_status_sub{ORB_ID(esc_status)};
 	uORB::SubscriptionMultiArray<telemetry_status_s> _telemetry_subs{ORB_ID::telemetry_status};
 
-	uint8_t _last_packed[11] {};
+	uORB::Subscription _failsafe_flags_sub{ORB_ID(failsafe_flags)};
+	uORB::Subscription _failure_detector_sub{ORB_ID(failure_detector_status)};
+	uORB::Subscription _vehicle_local_position_sub{ORB_ID(vehicle_local_position)};
+	uORB::Subscription _vehicle_angular_velocity_sub{ORB_ID(vehicle_angular_velocity)};
+	uORB::Subscription _vehicle_rates_setpoint_sub{ORB_ID(vehicle_rates_setpoint)};
+	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
+	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
+	uORB::Subscription _vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};
+	DeviceIntegrityState _integrity_state{};
+
+	uint8_t _last_packed[12] {};
 	int32_t _last_manifest_version{-1};
 	hrt_abstime _last_summary_log{0};   // verification log throttle (60 s heartbeat sample)
 	bool _have_published{false};
@@ -261,8 +283,90 @@ bool DeviceStatus::init()
 	return true;
 }
 
+uint8_t DeviceStatus::compute_integrity_code()
+{
+	DeviceIntegrityInputs in{};
+
+	failsafe_flags_s failsafe{};
+
+	if (_failsafe_flags_sub.copy(&failsafe)) {
+		in.angular_velocity_invalid = failsafe.angular_velocity_invalid;
+		in.attitude_invalid = failsafe.attitude_invalid;
+	}
+
+	failure_detector_status_s fd{};
+
+	if (_failure_detector_sub.copy(&fd)) {
+		in.fd_motor = fd.fd_motor;
+		in.motor_failure_mask = fd.motor_failure_mask;
+	}
+
+	vehicle_status_s status{};
+	const bool have_status = _vehicle_status_sub.copy(&status);
+
+	if (have_status) {
+		in.terminated = (status.nav_state == vehicle_status_s::NAVIGATION_STATE_TERMINATION);
+		in.in_land_mode = (status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND)
+				  || (status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_PRECLAND)
+				  || (status.nav_state == vehicle_status_s::NAVIGATION_STATE_DESCEND);
+		in.mc_mode = (status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING)
+			     && !status.in_transition_mode;
+	}
+
+	vehicle_angular_velocity_s angular_velocity{};
+
+	if (_vehicle_angular_velocity_sub.copy(&angular_velocity)
+	    && (hrt_elapsed_time(&angular_velocity.timestamp) < 1_s)
+	    && PX4_ISFINITE(angular_velocity.xyz[0])
+	    && PX4_ISFINITE(angular_velocity.xyz[1])
+	    && PX4_ISFINITE(angular_velocity.xyz[2])) {
+		in.angular_velocity_available = true;
+		in.roll_rate = angular_velocity.xyz[0];
+		in.pitch_rate = angular_velocity.xyz[1];
+	}
+
+	vehicle_local_position_s local_position{};
+
+	if (_vehicle_local_position_sub.copy(&local_position)
+	    && (hrt_elapsed_time(&local_position.timestamp) < 1_s)) {
+		in.vz_valid = local_position.v_z_valid && PX4_ISFINITE(local_position.vz);
+		in.vz = local_position.vz;
+	}
+
+	vehicle_land_detected_s land_detected{};
+
+	if (_vehicle_land_detected_sub.copy(&land_detected)) {
+		in.landed = land_detected.landed;
+	}
+
+	vtol_vehicle_status_s vtol_status{};
+
+	if (_vtol_vehicle_status_sub.copy(&vtol_status)) {
+		in.fixed_wing_system_failure = vtol_status.fixed_wing_system_failure;
+	}
+
+	vehicle_rates_setpoint_s rates_setpoint{};
+
+	if (_vehicle_rates_setpoint_sub.copy(&rates_setpoint)
+	    && (hrt_elapsed_time(&rates_setpoint.timestamp) < 1_s)
+	    && PX4_ISFINITE(rates_setpoint.roll)
+	    && PX4_ISFINITE(rates_setpoint.pitch)) {
+		in.rates_setpoint_valid = true;
+		in.roll_rate_sp = rates_setpoint.roll;
+		in.pitch_rate_sp = rates_setpoint.pitch;
+	}
+
+	return device_integrity_crisis(in, _integrity_state, hrt_absolute_time()) ? CODE_FAIL : CODE_OK;
+}
+
 uint8_t DeviceStatus::compute_class_code(const DeviceClassInfo &info, bool installed)
 {
+	// The virtual class is always present and is not gated by DEV_INST_MASK
+	// (01 §4.4/§6.3).
+	if (info.code == 15) {
+		return compute_integrity_code();
+	}
+
 	if (!installed) {
 		return CODE_ABSENT;
 	}
@@ -324,7 +428,7 @@ void DeviceStatus::publish_summary()
 	param_get(_param_manifest_ver, &manifest_version);
 	param_get(_param_installed_mask, &installed_mask);
 
-	uint8_t packed[11] {};
+	uint8_t packed[12] {};
 
 	for (const auto &info : kClasses) {
 		const bool installed = (installed_mask & (1 << info.bit)) != 0;
@@ -373,11 +477,11 @@ void DeviceStatus::publish_summary()
 	// decode. The 1 Hz heartbeat itself stays quiet.
 	if ((flags != 0) || (now - _last_summary_log > 60_s)) {
 		PX4_INFO("SUMMARY manifest=%d seq=%u flags=%u ts_ms=%u "
-			 "bitmap=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x",
+			 "bitmap=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x",
 			 static_cast<int>(manifest_version), static_cast<unsigned>(msg.notify_seq),
 			 static_cast<unsigned>(flags), static_cast<unsigned>(msg.timestamp_ms),
 			 packed[0], packed[1], packed[2], packed[3], packed[4], packed[5],
-			 packed[6], packed[7], packed[8], packed[9], packed[10]);
+			 packed[6], packed[7], packed[8], packed[9], packed[10], packed[11]);
 		_last_summary_log = now;
 	}
 
@@ -741,6 +845,13 @@ void DeviceStatus::process_query(const device_query_request_s &req)
 		 static_cast<unsigned>(req.query_id));
 
 	const DeviceClassInfo *info = find_class(req.device_code);
+
+	// 015 is a virtual class with no instances or records; queries must return
+	// UNKNOWN_DEVICE_CODE (02 §1.5, 03 §4.2).
+	if ((info != nullptr) && (info->code == 15)) {
+		info = nullptr;
+	}
+
 	uint8_t result = 0;
 	uint8_t class_status = 0;
 	uint8_t record_format_ver = (info != nullptr) ? info->record_format_ver : 1;
@@ -911,7 +1022,7 @@ int DeviceStatus::print_usage(const char *reason)
 		R"DESCR_STR(
 ### Description
 Device inventory and status reporter for the mavlink_devices v1 protocol.
-Reads DEV_MANIFEST_VER and DEV_INST_MASK, publishes the 29-class 3-bit
+Reads DEV_MANIFEST_VER and DEV_INST_MASK, publishes the 30-class 3-bit
 SUMMARY (MAVLink 80010 via device_status) and answers DEVICE_QUERY_REQ
 (MAVLink 80011 -> device_query_response -> 80012).
 

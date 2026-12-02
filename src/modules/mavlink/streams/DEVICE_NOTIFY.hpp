@@ -39,15 +39,17 @@
 #include <uORB/topics/device_status.h>
 
 /**
- * DEVICE_NOTIFY (80010), SUMMARY type only in mavlink_devices v1.
+ * DEVICE_NOTIFY (80010): SUMMARY (type=0) and SUMMARY_V2 (type=2).
  *
  * The device_status topic is published by the device_status module on change
  * and at 1 Hz; this stream forwards every publication. The stream is
  * configured at unlimited rate, so change events are not delayed by a fixed
  * stream interval.
  *
- * Payload layout (03 §3.2): notify_type(1) + dev_status(11) +
- * manifest_version(4) + timestamp_ms(4) + notify_seq(2) + flags(1).
+ * During the transition both types are sent for the same snapshot with the
+ * same notify_seq: type 0 carries the 29 physical classes (23 B), type 2
+ * carries all 30 classes including the virtual device_integrity class
+ * (24 B). New receivers prefer type 2. Layouts: 03 §3.2 and §3.2.1.
  */
 class MavlinkStreamDeviceNotify : public MavlinkStream
 {
@@ -94,33 +96,51 @@ private:
 		bool sent = false;
 
 		static constexpr size_t MSG_SIZE = MAVLINK_MSG_ID_DEVICE_NOTIFY_LEN + MAVLINK_NUM_NON_PAYLOAD_BYTES;
+		static constexpr size_t FRAMES_PER_UPDATE = 2; // SUMMARY + SUMMARY_V2
 
-		while ((_mavlink->get_free_tx_buf() >= MSG_SIZE) && _device_status_sub.updated()) {
+		// Only consume the uORB update when both frames fit, so the pair is
+		// never split across send cycles.
+		while ((_mavlink->get_free_tx_buf() >= MSG_SIZE * FRAMES_PER_UPDATE)
+		       && _device_status_sub.updated()) {
 			device_status_s status{};
 
 			if (!_device_status_sub.update(&status)) {
 				break;
 			}
 
+			// type 0: 29 physical classes, 23 B (03 §3.2).
 			mavlink_device_notify_t msg{};
 			uint8_t *p = msg.payload;
 
-			p[0] = 0; // notify_type = SUMMARY (v1: the only type sent)
-			memcpy(&p[1], status.dev_status, sizeof(status.dev_status)); // 1..11
+			p[0] = 0; // notify_type = SUMMARY
+			memcpy(&p[1], status.dev_status, 11); // 1..11
 			put_u32(&p[12], status.manifest_version);
 			put_u32(&p[16], status.timestamp_ms);
 			put_u16(&p[20], status.notify_seq);
 			p[22] = status.flags;
-			// p[23..226] stays zero; MAVLink V2 trimming may shorten the frame
-			// and receivers pad back to 227 (03 §2.2).
 
 			mavlink_msg_device_notify_send_struct(_mavlink->get_channel(), &msg);
+
+			// type 2: 30 classes including the virtual class, 24 B (03 §3.2.1).
+			mavlink_device_notify_t msg_v2{};
+			p = msg_v2.payload;
+
+			p[0] = 2; // notify_type = SUMMARY_V2
+			memcpy(&p[1], status.dev_status, sizeof(status.dev_status)); // 1..12
+			put_u32(&p[13], status.manifest_version);
+			put_u32(&p[17], status.timestamp_ms);
+			put_u16(&p[21], status.notify_seq);
+			p[23] = status.flags;
+			// p[24..226] stays zero; MAVLink V2 trimming may shorten the frame
+			// and receivers pad back to 227 (03 §2.2).
+
+			mavlink_msg_device_notify_send_struct(_mavlink->get_channel(), &msg_v2);
 			sent = true;
 
 			// Verification aid (03 §12): log non-heartbeat frames (FULL_SNAPSHOT /
 			// CHANGE_EVENT / MANIFEST_CHANGED). Heartbeats (flags=0) stay quiet.
 			if ((status.flags != 0) || (status.timestamp - _last_log > 60_s)) {
-				PX4_INFO("80010 tx: manifest=%u seq=%u flags=%u ts_ms=%u",
+				PX4_INFO("80010 tx: type=0/2 manifest=%u seq=%u flags=%u ts_ms=%u",
 					 static_cast<unsigned>(status.manifest_version),
 					 static_cast<unsigned>(status.notify_seq),
 					 static_cast<unsigned>(status.flags),

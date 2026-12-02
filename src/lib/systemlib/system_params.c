@@ -203,10 +203,11 @@ PARAM_DEFINE_INT32(DEV_MANIFEST_VER, 0);
  * Installed device bitmap
  *
  * Bit k = 1 means the device class with bit index k (mavlink_devices 01 §1.3) is installed.
- * Bits 29-31 are reserved and must be 0. Written by device_configurator as a decimal value.
+ * Bit 29 is the device_integrity virtual class and must be 1 in a valid manifest;
+ * bits 30-31 are reserved and must be 0. Written by device_configurator as a decimal value.
  *
  * @min 0
- * @max 536870911
+ * @max 1073741823
  * @group System
  * @reboot_required true
  */
