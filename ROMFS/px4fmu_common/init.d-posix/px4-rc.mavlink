@@ -49,13 +49,58 @@ mavlink stream -r 0 -s SERVO_OUTPUT_RAW_0 -u 14570
 mavlink stream -r 0 -s RC_CHANNELS -u 14570
 mavlink stream -r 0 -s OPTICAL_FLOW_RAD -u 14570
 mavlink stream -r 0 -s GPS_RAW_INT -u 14570
-mavlink stream -r 1 -s VFR_HUD -u 14570
 mavlink stream -r 0 -s GIMBAL_MANAGER_INFORMATION -u 14570
 mavlink stream -r 0 -s GIMBAL_MANAGER_STATUS -u 14570
 mavlink stream -r 0 -s MOUNT_ORIENTATION -u 14570
 mavlink stream -r 0 -s GIMBAL_DEVICE_ATTITUDE_STATUS -u 14570
 mavlink stream -r 0 -s GIMBAL_DEVICE_SET_ATTITUDE -u 14570
 mavlink stream -r 0 -s EXTENDED_SYS_STATE -u 14570
+
+# ── 2026-12-06 第一批：QGC 生产页面不消费 / QGC 点播（61129.0 裁剪清单 §8.1）──
+# ‼️ 「不消费」指飞行/任务等生产页面；维护页的 FactGroup 消费者仍在（Vehicle.cc
+#    的 WIND_COV / SCALED_PRESSURE / ESTIMATOR_STATUS 等），这些页面在 OpsShell 隐藏。
+# 依据：abc_common/docs/61129.0/14_MAVLink周期下行报文裁剪清单.md
+#       abc_common/docs/61129.0/14a_MAVLink周期下行报文裁剪实施方案.md §3
+mavlink stream -r 0 -s PING -u 14570
+mavlink stream -r 0 -s CURRENT_MODE -u 14570
+mavlink stream -r 0 -s OPEN_DRONE_ID_SYSTEM -u 14570
+mavlink stream -r 0 -s OPEN_DRONE_ID_LOCATION -u 14570
+mavlink stream -r 0 -s LINK_NODE_STATUS -u 14570
+mavlink stream -r 0 -s SCALED_PRESSURE -u 14570
+mavlink stream -r 0 -s ESTIMATOR_STATUS -u 14570
+mavlink stream -r 0 -s WIND_COV -u 14570
+mavlink stream -r 0 -s ORBIT_EXECUTION_STATUS -u 14570
+mavlink stream -r 0 -s TIME_ESTIMATE_TO_TARGET -u 14570
+mavlink stream -r 0 -s GLOBAL_POSITION -u 14570        # MAVLink development 方言 aux(296)
+mavlink stream -r 0 -s GPS_STATUS -u 14570
+mavlink stream -r 0 -s GPS_GLOBAL_ORIGIN -u 14570
+mavlink stream -r 0 -s HYGROMETER_SENSOR -u 14570
+mavlink stream -r 0 -s RAW_RPM -u 14570
+mavlink stream -r 0 -s EFI_STATUS -u 14570
+mavlink stream -r 0 -s FUEL_STATUS -u 14570
+mavlink stream -r 0 -s FIGURE_EIGHT_EXECUTION_STATUS -u 14570
+mavlink stream -r 0 -s DEBUG -u 14570
+mavlink stream -r 0 -s DEBUG_VECT -u 14570
+mavlink stream -r 0 -s DEBUG_FLOAT_ARRAY -u 14570
+mavlink stream -r 0 -s NAMED_VALUE_FLOAT -u 14570
+mavlink stream -r 0 -s AVAILABLE_MODES -u 14570
+
+# ── 2026-12-06 第二批：ESC（实施方案 §5）──────────────────────────────────
+# ‼️ 硬前置：目标飞机必须已上报 80010 且清单含 008（QGC 螺旋桨图标已改绑）。
+#    不满足者保留这两条流 —— 旧 `_escs` 路径的数据源就是它们，裁掉后图标会
+#    隐藏（不是红色故障），在 NoAutoClose 以外无补救入口。
+#    部署顺序：先部署新 QGC，再重启 PX4；否则图标会消失直到 QGC 更新。
+mavlink stream -r 0 -s ESC_INFO -u 14570
+mavlink stream -r 0 -s ESC_STATUS -u 14570
+
+# ── 2026-12-06 第三批：EXT 覆盖类（实施方案 §6）────────────────────────────
+# ‼️ 本批生效后 QGC 必须**冷启动**：ALTITUDE 一旦收到过就冻结高度来源
+#    （VehicleFactGroup::_altitudeMessageAvailable 不复位），运行中裁流会让高度停住。
+# VFR_HUD 原有的 -r 1 行已删除，改由本批 -r 0 关闭（EXT 已含空速）。
+mavlink stream -r 0 -s ALTITUDE -u 14570
+mavlink stream -r 0 -s VFR_HUD -u 14570
+mavlink stream -r 0 -s GNSS_INTEGRITY -u 14570
+mavlink stream -r 0 -s VIBRATION -u 14570
 
 # API/Offboard link —— §9 修订: 注释（PX4 只经 mavros Router 一条加密链路, 数据不出 WSL; 需要时取消注释）
 # mavlink start -x -u $udp_offboard_port_local -r 4000000 -f -m onboard -o $udp_offboard_port_remote $mavlink_network_interface_arg
